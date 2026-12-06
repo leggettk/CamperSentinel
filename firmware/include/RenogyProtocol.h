@@ -27,10 +27,17 @@ inline bool valid(const uint8_t* frame, size_t length, uint8_t id, uint16_t word
 struct Reading { float voltage, current, remainingAh, capacityAh; };
 inline bool decode(const uint8_t* frame, size_t length, uint8_t id, Reading& result) {
     if (!valid(frame, length, id, 6)) return false;
-    Reading next{word(frame + 5) * 0.1f, int16_t(word(frame + 3)) * 0.01f,
-        dword(frame + 7) * 0.001f, dword(frame + 11) * 0.001f};
+
+    Reading next{
+        word(frame + 5) * 0.1f,
+        int16_t(word(frame + 3)) * 0.1f,
+        dword(frame + 7) * 0.001f,
+        dword(frame + 11) * 0.001f
+    };
+
     if (next.voltage < 5 || next.voltage > 20 || next.capacityAh <= 0 ||
         next.capacityAh > 1000 || next.remainingAh > next.capacityAh * 1.05f) return false;
+
     result = next;
     return true;
 }

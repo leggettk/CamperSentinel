@@ -11,13 +11,17 @@ VEDirect vedirect;
 namespace
 {
     struct FrameData
-    {
-        float voltage = 0;
-        float current = 0;
-        float soc = 0;
-        int power = 0;
-        uint8_t fields = 0;
-    };
+{
+    float voltage = 0;
+    float current = 0;
+    float soc = 0;
+    int power = 0;
+
+    float consumedAh = 0.0f;
+    int timeToGo = -1;
+
+    uint8_t fields = 0;
+};
 
     FrameData pending;
 
@@ -28,6 +32,8 @@ namespace
     constexpr uint8_t FIELD_I = 0x02;
     constexpr uint8_t FIELD_SOC = 0x04;
     constexpr uint8_t FIELD_P = 0x08;
+    constexpr uint8_t FIELD_CE = 0x10;
+    constexpr uint8_t FIELD_TTG = 0x20;
 
     constexpr uint8_t REQUIRED_FIELDS =
         FIELD_V | FIELD_I | FIELD_SOC | FIELD_P;
@@ -93,6 +99,26 @@ int VEDirect::power() const
     return batteryPower;
 }
 
+float VEDirect::consumedAh() const
+{
+    return batteryConsumedAh;
+}
+
+int VEDirect::timeToGo() const
+{
+    return batteryTimeToGo;
+}
+
+bool VEDirect::consumedAhValid() const
+{
+    return isValid() && batteryConsumedAhValid;
+}
+
+bool VEDirect::timeToGoValid() const
+{
+    return isValid() && batteryTimeToGoValid;
+}
+
 void VEDirect::processByte(uint8_t value)
 {
     // Ignore CR/LF immediately following a checksum byte.
@@ -116,6 +142,16 @@ void VEDirect::processByte(uint8_t value)
             batteryCurrent = pending.current;
             batterySOC = pending.soc;
             batteryPower = pending.power;
+            // Extended SmartShunt measurements
+            batteryConsumedAh = pending.consumedAh;
+            batteryTimeToGo = pending.timeToGo;
+
+            batteryConsumedAhValid =
+                (pending.fields & FIELD_CE) != 0;
+
+batteryTimeToGoValid =
+    (pending.fields & FIELD_TTG) != 0 &&
+    pending.timeToGo >= 0;
 
             frameValid = true;
             newData = true;
@@ -201,4 +237,26 @@ void VEDirect::processLine(const char* line)
         pending.power = atoi(value);
         pending.fields |= FIELD_P;
     }
+    else if (strncmp(line, "CE\t", 3) == 0)
+{
+    char* end = nullptr;
+    const long raw = strtol(value, &end, 10);
+
+    if (end != value && *end == '\0')
+    {
+        pending.consumedAh = raw / 1000.0f;
+        pending.fields |= FIELD_CE;
+    }
+}
+else if (strncmp(line, "TTG\t", 4) == 0)
+{
+    char* end = nullptr;
+    const long raw = strtol(value, &end, 10);
+
+    if (end != value && *end == '\0')
+    {
+        pending.timeToGo = static_cast<int>(raw);
+        pending.fields |= FIELD_TTG;
+    }
+}
 }

@@ -17,6 +17,13 @@ public:
     float stateOfCharge() const;
     int power() const;
 
+    // Extended SmartShunt telemetry
+    float consumedAh() const;
+    int timeToGo() const;
+
+    bool consumedAhValid() const;
+    bool timeToGoValid() const;
+
 private:
     HardwareSerial serial{2};
 
@@ -32,6 +39,13 @@ private:
     float batteryCurrent = 0;
     float batterySOC = 0;
     int batteryPower = 0;
+
+    // Extended SmartShunt measurements
+    float batteryConsumedAh = 0.0f;
+    int batteryTimeToGo = -1;
+
+    bool batteryConsumedAhValid = false;
+    bool batteryTimeToGoValid = false;
 
     void processByte(uint8_t value);
     void processLine(const char* line);

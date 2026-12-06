@@ -478,6 +478,11 @@ vedirect.update();
 
 // Keep SmartShunt communication status current.
 state.power.smartShunt.valid = vedirect.isValid();
+state.power.smartShunt.consumedAhValid =
+    vedirect.consumedAhValid();
+
+state.power.smartShunt.timeToGoValid =
+    vedirect.timeToGoValid();
 
 if (vedirect.hasNewData() && vedirect.isValid())
 {
@@ -488,6 +493,8 @@ if (vedirect.hasNewData() && vedirect.isValid())
     shunt.soc = vedirect.stateOfCharge();
     shunt.power = vedirect.power();
     shunt.updatedMs = millis();
+    shunt.consumedAh = vedirect.consumedAh();
+    shunt.timeToGo = vedirect.timeToGo();
 
     // Keep our existing five-second web event logging.
     static unsigned long lastLogMs = 0;

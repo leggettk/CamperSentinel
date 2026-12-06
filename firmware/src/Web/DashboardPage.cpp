@@ -111,6 +111,29 @@ void DashboardPage::handle()
             String(shunt.power) + " W");
 
         page.addValue(
+            "Consumed Amp Hours",
+            shunt.consumedAhValid
+                ? String(shunt.consumedAh, 2) + " Ah"
+                : "Unavailable");
+
+        String runtime = "Unavailable";
+
+        if (shunt.timeToGoValid)
+        {
+            const int hours = shunt.timeToGo / 60;
+            const int minutes = shunt.timeToGo % 60;
+
+            runtime =
+                String(hours) + " hr " +
+                String(minutes) + " min";
+        }
+
+        page.addValue(
+            "Time-to-Go",
+            runtime);
+
+
+        page.addValue(
             "Reading Age",
             String((millis() - shunt.updatedMs) / 1000UL)
                 + " s");

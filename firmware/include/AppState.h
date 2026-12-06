@@ -17,6 +17,7 @@ struct PowerState
 
     bool shorePowerPresent = false;
 
+    
     // Victron SmartShunt VE.Direct
     struct
     {
@@ -28,7 +29,15 @@ struct PowerState
         bool valid = false;
         uint32_t updatedMs = 0;
 
+        // Extended SmartShunt telemetry
+        float consumedAh = 0.0f;
+        int timeToGo = -1;
+
+        bool consumedAhValid = false;
+        bool timeToGoValid = false;
+
     } smartShunt;
+
 };
 
 
