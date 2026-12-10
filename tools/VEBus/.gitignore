@@ -1,0 +1,11 @@
+# Python generated files
+__pycache__/
+*.pyc
+*.pyo
+
+# Python virtual environments
+.venv/
+venv/
+
+# Local environment settings
+.env
