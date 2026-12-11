@@ -5,3 +5,5 @@
 .vscode/ipch
 # ESP-IDF configuration backups
 sdkconfig*.old
+# ESP-IDF managed component downloads
+managed_components/

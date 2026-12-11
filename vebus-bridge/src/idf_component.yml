@@ -1,0 +1,5 @@
+
+dependencies:
+  idf: ">=6.0.0"
+  espressif/usb: "^1.6.1"
+  espressif/usb_host_ftdi_vcp: "2.1.1"
