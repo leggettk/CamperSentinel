@@ -9,6 +9,7 @@
 #include "VEBusProtocolChecks.h"
 
 #include "MK3Transport.h"
+#include "MK3TransportChecks.h"
 
 static const char* TAG = "VEBusBridge";
 
@@ -57,6 +58,29 @@ if (mk3Result != ESP_OK)
              esp_err_to_name(mk3Result));
 
     return;
+}
+
+ESP_LOGI(TAG, "Attempting MK3 connection");
+
+esp_err_t connectResult = MK3Transport::connect();
+
+if (connectResult == ESP_OK)
+{   vTaskDelay(pdMS_TO_TICKS(500));
+    if (MK3TransportChecks::run())
+    {
+        ESP_LOGI(TAG, "MK3 communication verified!");
+    }
+    else
+    {
+        ESP_LOGE(TAG, "MK3 communication test failed");
+    }
+
+    MK3Transport::disconnect();
+}
+else
+{
+    ESP_LOGW(TAG, "MK3 connection failed: %s",
+             esp_err_to_name(connectResult));
 }
 
     while (true)
