@@ -1,0 +1,348 @@
+
+#include "VEBusMonitor.h"
+
+#include "esp_log.h"
+#include "esp_timer.h"
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char* TAG = "VEBusMonitor";
+
+VEBusTelemetry VEBusMonitor::telemetry = {};
+
+bool VEBusMonitor::initialized = false;
+
+uint32_t VEBusMonitor::lastPollMs = 0;
+
+
+esp_err_t VEBusMonitor::begin()
+{
+    if (initialized)
+    {
+        return ESP_OK;
+    }
+
+    telemetry = VEBusTelemetry{};
+
+    lastPollMs = 0;
+
+    initialized = true;
+
+    ESP_LOGI(TAG, "VE.Bus monitor initialized");
+
+    ESP_LOGI(TAG, "Poll interval: %lu ms",
+             static_cast<unsigned long>(POLL_INTERVAL_MS));
+
+    ESP_LOGI(TAG, "Request timeout: %lu ms",
+             static_cast<unsigned long>(REQUEST_TIMEOUT_MS));
+
+    return ESP_OK;
+}
+
+
+uint32_t VEBusMonitor::getTimeMs()
+{
+    return static_cast<uint32_t>(
+        esp_timer_get_time() / 1000
+    );
+}
+
+
+bool VEBusMonitor::isConnected()
+{
+    return MK3Transport::isConnected();
+}
+
+
+const VEBusTelemetry& VEBusMonitor::getTelemetry()
+{
+    return telemetry;
+}
+
+bool VEBusMonitor::requestInfo(
+    uint8_t requestType,
+    uint8_t expectedPhase,
+    uint8_t* response,
+    size_t responseCapacity,
+    size_t& responseLength
+)
+{
+    responseLength = 0;
+
+    if (!MK3Transport::isConnected() ||
+        MK3Transport::hasReceiveError() ||
+        response == nullptr ||
+        responseCapacity < 17)
+    {
+        return false;
+    }
+
+    // Build the information request.
+    uint8_t request[VEBusProtocol::MAX_FRAME_LENGTH] = {};
+
+    size_t requestLength = VEBusProtocol::buildInfoRequest(
+        requestType,
+        request,
+        sizeof(request)
+    );
+
+    if (requestLength == 0)
+    {
+        ESP_LOGE(TAG, "Failed to build information request");
+
+        return false;
+    }
+
+    // Discard pending serial data.
+    uint8_t discard[64];
+
+    size_t discarded = 0;
+
+    while (MK3Transport::available() > 0)
+    {
+        size_t count = MK3Transport::read(
+            discard,
+            sizeof(discard)
+        );
+
+        if (count == 0)
+        {
+            break;
+        }
+
+        discarded += count;
+
+        if (discarded >= MK3Transport::RX_BUFFER_SIZE)
+        {
+            ESP_LOGW(TAG, "Unable to clear pending RX data");
+
+            return false;
+        }
+    }
+
+    ESP_LOGD(TAG, "Sending information request: 0x%02X",
+             requestType);
+
+    esp_err_t result = MK3Transport::send(
+        request,
+        requestLength
+    );
+
+    if (result != ESP_OK)
+    {
+        ESP_LOGW(TAG, "Information request failed: %s",
+                 esp_err_to_name(result));
+
+        return false;
+    }
+
+    uint8_t frame[VEBusProtocol::MAX_FRAME_LENGTH] = {};
+
+    size_t frameLength = 0;
+    size_t expectedLength = 0;
+
+    const uint32_t startMs = getTimeMs();
+
+    while ((getTimeMs() - startMs) < REQUEST_TIMEOUT_MS)
+    {
+        if (!MK3Transport::isConnected() ||
+            MK3Transport::hasReceiveError())
+        {
+            ESP_LOGW(TAG, "MK3 communication interrupted");
+
+            return false;
+        }
+
+        uint8_t byte = 0;
+
+        if (MK3Transport::read(&byte, 1) == 0)
+        {
+            vTaskDelay(1);
+
+            continue;
+        }
+
+        // First byte contains the payload length.
+        if (frameLength == 0)
+        {
+            if (byte < 2 ||
+                static_cast<size_t>(byte) + 2 > sizeof(frame))
+            {
+                continue;
+            }
+
+            expectedLength = static_cast<size_t>(byte) + 2;
+        }
+
+        frame[frameLength++] = byte;
+
+        if (frameLength < expectedLength)
+        {
+            continue;
+        }
+
+        // A complete candidate frame has arrived.
+        if (VEBusProtocol::validateFrame(
+                frame,
+                frameLength))
+        {
+            // Information response:
+            // 14-byte payload, type 0x20, matching phase.
+            if (frameLength == 17 &&
+                frame[1] == 0x20 &&
+                frame[6] == expectedPhase)
+            {
+                if (frameLength > responseCapacity)
+                {
+                    return false;
+                }
+
+                for (size_t i = 0; i < frameLength; i++)
+                {
+                    response[i] = frame[i];
+                }
+
+                responseLength = frameLength;
+
+                return true;
+            }
+
+            ESP_LOGD(TAG, "Ignoring unrelated MK3 frame");
+        }
+        else
+        {
+            ESP_LOGW(TAG, "Invalid MK3 frame received");
+        }
+
+        frameLength = 0;
+        expectedLength = 0;
+    }
+
+    ESP_LOGW(TAG, "Information request 0x%02X timed out",
+             requestType);
+
+    return false;
+}
+
+bool VEBusMonitor::pollDC()
+{
+    uint8_t response[VEBusProtocol::MAX_FRAME_LENGTH] = {};
+
+    size_t responseLength = 0;
+
+    if (!requestInfo(
+            0x00,
+            0x0C,
+            response,
+            sizeof(response),
+            responseLength))
+    {
+        ESP_LOGW(TAG, "DC telemetry request failed");
+
+        return false;
+    }
+
+    if (!VEBusProtocol::decodeDC(
+            response,
+            responseLength,
+            telemetry.dc,
+            getTimeMs()))
+    {
+        ESP_LOGW(TAG, "DC telemetry decode failed");
+
+        return false;
+    }
+
+    printDC();
+
+    return true;
+}
+
+bool VEBusMonitor::pollAC()
+{
+    uint8_t response[VEBusProtocol::MAX_FRAME_LENGTH] = {};
+
+    size_t responseLength = 0;
+
+    if (!requestInfo(
+            0x01,
+            0x08,
+            response,
+            sizeof(response),
+            responseLength))
+    {
+        ESP_LOGW(TAG, "AC telemetry request failed");
+
+        return false;
+    }
+
+    if (!VEBusProtocol::decodeAC(
+            response,
+            responseLength,
+            telemetry.ac,
+            getTimeMs()))
+    {
+        ESP_LOGW(TAG, "AC telemetry decode failed");
+
+        return false;
+    }
+
+    printAC();
+
+    return true;
+}
+
+void VEBusMonitor::printDC()
+{
+    const auto& dc = telemetry.dc;
+
+    ESP_LOGI(TAG, "========== DC Telemetry ==========");
+
+    ESP_LOGI(TAG, "Battery voltage:   %.2f V",
+             dc.batteryVoltage);
+
+    ESP_LOGI(TAG, "Inverter current:  %.2f A",
+             dc.inverterCurrent);
+
+    ESP_LOGI(TAG, "Charger current:   %.2f A",
+             dc.chargerCurrent);
+
+    ESP_LOGI(TAG, "Net DC current:    %.2f A",
+             dc.netCurrent);
+
+    ESP_LOGI(TAG, "Net DC power:      %.2f W",
+             dc.netPower);
+}
+
+void VEBusMonitor::printAC()
+{
+    const auto& ac = telemetry.ac;
+
+    ESP_LOGI(TAG, "========== AC Telemetry ==========");
+
+    ESP_LOGI(TAG, "Input voltage:     %.2f V",
+             ac.inputVoltage);
+
+    ESP_LOGI(TAG, "Input current:     %.2f A",
+             ac.inputCurrent);
+
+    ESP_LOGI(TAG, "Input apparent:    %.2f VA",
+             ac.inputApparentPower);
+
+    ESP_LOGI(TAG, "Output voltage:    %.2f V",
+             ac.outputVoltage);
+
+    ESP_LOGI(TAG, "Output current:    %.2f A",
+             ac.outputCurrent);
+
+    ESP_LOGI(TAG, "Output apparent:   %.2f VA",
+             ac.outputApparentPower);
+
+    ESP_LOGI(TAG, "Operating state:   %s",
+             VEBusProtocol::stateToString(ac.state));
+
+    ESP_LOGI(TAG, "Shore status:      %s",
+             VEBusProtocol::shoreStatusToString(
+                 ac.shoreStatus));
+}

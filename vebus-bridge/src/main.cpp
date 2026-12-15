@@ -10,6 +10,7 @@
 
 #include "MK3Transport.h"
 #include "MK3TransportChecks.h"
+#include "VEBusMonitor.h"
 
 static const char* TAG = "VEBusBridge";
 
@@ -59,16 +60,49 @@ if (mk3Result != ESP_OK)
 
     return;
 }
+esp_err_t monitorResult = VEBusMonitor::begin();
+
+if (monitorResult != ESP_OK)
+{
+    ESP_LOGE(TAG, "VE.Bus monitor initialization failed: %s",
+             esp_err_to_name(monitorResult));
+
+    return;
+}
 
 ESP_LOGI(TAG, "Attempting MK3 connection");
 
 esp_err_t connectResult = MK3Transport::connect();
 
 if (connectResult == ESP_OK)
-{   vTaskDelay(pdMS_TO_TICKS(500));
+{
+    vTaskDelay(pdMS_TO_TICKS(500));
+
     if (MK3TransportChecks::run())
     {
         ESP_LOGI(TAG, "MK3 communication verified!");
+
+        vTaskDelay(pdMS_TO_TICKS(250));
+
+        ESP_LOGI(TAG, "Requesting DC telemetry");
+
+        bool dcSuccess = VEBusMonitor::pollDC();
+
+        vTaskDelay(pdMS_TO_TICKS(250));
+
+        ESP_LOGI(TAG, "Requesting AC telemetry");
+
+        bool acSuccess = VEBusMonitor::pollAC();
+
+        ESP_LOGI(TAG, "========== Telemetry Test ==========");
+
+        ESP_LOGI(TAG, "DC telemetry: %s",
+                 dcSuccess ? "PASSED" : "FAILED");
+
+        ESP_LOGI(TAG, "AC telemetry: %s",
+                 acSuccess ? "PASSED" : "FAILED");
+
+        ESP_LOGI(TAG, "====================================");
     }
     else
     {
@@ -82,6 +116,7 @@ else
     ESP_LOGW(TAG, "MK3 connection failed: %s",
              esp_err_to_name(connectResult));
 }
+
 
     while (true)
     {

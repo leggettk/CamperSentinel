@@ -5,6 +5,7 @@ idf_component_register(
         "VEBusProtocol.cpp"
         "USBHost.cpp"
         "MK3Transport.cpp"
+        "VEBusMonitor.cpp"
 
     INCLUDE_DIRS
         "../include"
