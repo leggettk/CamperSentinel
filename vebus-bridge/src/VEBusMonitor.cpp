@@ -14,6 +14,11 @@ VEBusTelemetry VEBusMonitor::telemetry = {};
 bool VEBusMonitor::initialized = false;
 
 uint32_t VEBusMonitor::lastPollMs = 0;
+uint32_t VEBusMonitor::consecutiveDCFailures = 0;
+
+uint32_t VEBusMonitor::consecutiveACFailures = 0;
+
+bool VEBusMonitor::recoveryRequested = false;
 
 
 esp_err_t VEBusMonitor::begin()
@@ -27,15 +32,50 @@ esp_err_t VEBusMonitor::begin()
 
     lastPollMs = 0;
 
+    consecutiveDCFailures = 0;
+
+    consecutiveACFailures = 0;
+
+    recoveryRequested = false;
+
     initialized = true;
 
-    ESP_LOGI(TAG, "VE.Bus monitor initialized");
+    ESP_LOGI(
+        TAG,
+        "VE.Bus monitor initialized"
+    );
 
-    ESP_LOGI(TAG, "Poll interval: %lu ms",
-             static_cast<unsigned long>(POLL_INTERVAL_MS));
+    ESP_LOGI(
+        TAG,
+        "Poll interval: %lu ms",
+        static_cast<unsigned long>(
+            POLL_INTERVAL_MS
+        )
+    );
 
-    ESP_LOGI(TAG, "Request timeout: %lu ms",
-             static_cast<unsigned long>(REQUEST_TIMEOUT_MS));
+    ESP_LOGI(
+        TAG,
+        "Request timeout: %lu ms",
+        static_cast<unsigned long>(
+            REQUEST_TIMEOUT_MS
+        )
+    );
+
+    ESP_LOGI(
+        TAG,
+        "Telemetry expiration: %lu ms",
+        static_cast<unsigned long>(
+            TELEMETRY_TIMEOUT_MS
+        )
+    );
+
+    ESP_LOGI(
+        TAG,
+        "Recovery threshold: %lu failures",
+        static_cast<unsigned long>(
+            MAX_CONSECUTIVE_FAILURES
+        )
+    );
 
     return ESP_OK;
 }
@@ -59,7 +99,86 @@ const VEBusTelemetry& VEBusMonitor::getTelemetry()
 {
     return telemetry;
 }
+// ==================================================
+// Communication recovery status
+// ==================================================
 
+bool VEBusMonitor::isRecoveryRequested()
+{
+    return recoveryRequested;
+}
+
+uint32_t VEBusMonitor::getConsecutiveDCFailures()
+{
+    return consecutiveDCFailures;
+}
+
+uint32_t VEBusMonitor::getConsecutiveACFailures()
+{
+    return consecutiveACFailures;
+}
+
+
+// ==================================================
+// Invalidate all telemetry
+// ==================================================
+
+void VEBusMonitor::invalidateAllTelemetry()
+{
+    if (telemetry.dc.valid)
+    {
+        ESP_LOGW(
+            TAG,
+            "DC telemetry invalidated"
+        );
+    }
+
+    if (telemetry.ac.valid)
+    {
+        ESP_LOGW(
+            TAG,
+            "AC telemetry invalidated"
+        );
+    }
+
+    telemetry.dc.valid = false;
+
+    telemetry.ac.valid = false;
+
+    telemetry.ac.shoreStatus =
+        ShorePowerStatus::Unknown;
+
+    telemetry.ac.state =
+        VEBusState::Unknown;
+
+    telemetry.mk3Connected = false;
+}
+
+
+// ==================================================
+// Reset communication state
+// ==================================================
+
+void VEBusMonitor::resetCommunicationState()
+{
+    invalidateAllTelemetry();
+
+    consecutiveDCFailures = 0;
+
+    consecutiveACFailures = 0;
+
+    recoveryRequested = false;
+
+    // Allow immediate polling following reconnection.
+
+    lastPollMs =
+        getTimeMs() - POLL_INTERVAL_MS;
+
+    ESP_LOGI(
+        TAG,
+        "VE.Bus communication state reset"
+    );
+}
 bool VEBusMonitor::requestInfo(
     uint8_t requestType,
     uint8_t expectedPhase,
@@ -345,4 +464,244 @@ void VEBusMonitor::printAC()
     ESP_LOGI(TAG, "Shore status:      %s",
              VEBusProtocol::shoreStatusToString(
                  ac.shoreStatus));
+}
+
+void VEBusMonitor::invalidateStaleTelemetry()
+{
+    const uint32_t now = getTimeMs();
+
+    const bool connected =
+        MK3Transport::isConnected() &&
+        !MK3Transport::hasReceiveError();
+
+    telemetry.mk3Connected = connected;
+
+    if (!connected ||
+        (telemetry.dc.valid &&
+         (now - telemetry.dc.lastUpdateMs) >=
+             TELEMETRY_TIMEOUT_MS))
+    {
+        if (telemetry.dc.valid)
+        {
+            ESP_LOGW(TAG, "DC telemetry unavailable");
+        }
+
+        telemetry.dc.valid = false;
+    }
+
+    if (!connected ||
+        (telemetry.ac.valid &&
+         (now - telemetry.ac.lastUpdateMs) >=
+             TELEMETRY_TIMEOUT_MS))
+    {
+        if (telemetry.ac.valid)
+        {
+            ESP_LOGW(TAG, "AC telemetry unavailable");
+        }
+
+        telemetry.ac.valid = false;
+    }
+
+    if (!telemetry.ac.valid)
+    {
+        telemetry.ac.shoreStatus =
+            ShorePowerStatus::Unknown;
+
+        telemetry.ac.state =
+            VEBusState::Unknown;
+    }
+}
+// ==================================================
+// Evaluate telemetry polling results
+// ==================================================
+
+void VEBusMonitor::evaluatePollingResults(
+    bool dcSuccess,
+    bool acSuccess)
+{
+    // Evaluate DC telemetry.
+
+    if (dcSuccess)
+    {
+        if (consecutiveDCFailures > 0)
+        {
+            ESP_LOGI(
+                TAG,
+                "DC communication recovered after "
+                "%lu consecutive failures",
+                static_cast<unsigned long>(
+                    consecutiveDCFailures
+                )
+            );
+        }
+
+        consecutiveDCFailures = 0;
+    }
+    else
+    {
+        if (consecutiveDCFailures <
+            MAX_CONSECUTIVE_FAILURES)
+        {
+            consecutiveDCFailures++;
+        }
+
+        ESP_LOGW(
+            TAG,
+            "Consecutive DC failures: %lu/%lu",
+            static_cast<unsigned long>(
+                consecutiveDCFailures
+            ),
+            static_cast<unsigned long>(
+                MAX_CONSECUTIVE_FAILURES
+            )
+        );
+    }
+
+    // Evaluate AC telemetry.
+
+    if (acSuccess)
+    {
+        if (consecutiveACFailures > 0)
+        {
+            ESP_LOGI(
+                TAG,
+                "AC communication recovered after "
+                "%lu consecutive failures",
+                static_cast<unsigned long>(
+                    consecutiveACFailures
+                )
+            );
+        }
+
+        consecutiveACFailures = 0;
+    }
+    else
+    {
+        if (consecutiveACFailures <
+            MAX_CONSECUTIVE_FAILURES)
+        {
+            consecutiveACFailures++;
+        }
+
+        ESP_LOGW(
+            TAG,
+            "Consecutive AC failures: %lu/%lu",
+            static_cast<unsigned long>(
+                consecutiveACFailures
+            ),
+            static_cast<unsigned long>(
+                MAX_CONSECUTIVE_FAILURES
+            )
+        );
+    }
+
+    // Determine whether communication recovery
+    // is required.
+
+    if (consecutiveDCFailures >=
+            MAX_CONSECUTIVE_FAILURES ||
+        consecutiveACFailures >=
+            MAX_CONSECUTIVE_FAILURES)
+    {
+        recoveryRequested = true;
+
+        ESP_LOGE(
+            TAG,
+            "VE.Bus communication recovery requested"
+        );
+
+        ESP_LOGE(
+            TAG,
+            "DC failures: %lu, AC failures: %lu",
+            static_cast<unsigned long>(
+                consecutiveDCFailures
+            ),
+            static_cast<unsigned long>(
+                consecutiveACFailures
+            )
+        );
+
+        invalidateAllTelemetry();
+    }
+}
+void VEBusMonitor::update()
+{
+    if (!initialized)
+    {
+        return;
+    }
+
+    // Suspend polling while communication
+    // recovery is required.
+
+    if (recoveryRequested)
+    {
+        return;
+    }
+
+    // Check connection and telemetry freshness.
+
+    invalidateStaleTelemetry();
+
+    if (!telemetry.mk3Connected)
+    {
+        return;
+    }
+
+    const uint32_t now = getTimeMs();
+
+    // Enforce polling interval.
+
+    if ((now - lastPollMs) < POLL_INTERVAL_MS)
+    {
+        return;
+    }
+
+    lastPollMs = now;
+
+    // Request DC telemetry.
+
+    const bool dcSuccess = pollDC();
+
+    // Check connection and telemetry validity.
+
+    invalidateStaleTelemetry();
+
+    if (!telemetry.mk3Connected)
+    {
+        return;
+    }
+
+    // Allow a short interval between requests.
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    // Verify connection before sending another request.
+
+    invalidateStaleTelemetry();
+
+    if (!telemetry.mk3Connected)
+    {
+        return;
+    }
+
+    // Request AC telemetry.
+
+    const bool acSuccess = pollAC();
+
+    // Check validity again after polling.
+
+    invalidateStaleTelemetry();
+
+    if (!telemetry.mk3Connected)
+    {
+        return;
+    }
+
+    // Evaluate both polling results.
+
+    evaluatePollingResults(
+        dcSuccess,
+        acSuccess
+    );
 }

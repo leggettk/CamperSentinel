@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <stdint.h>
@@ -20,6 +19,8 @@ public:
 
     static constexpr uint32_t TELEMETRY_TIMEOUT_MS = 6000;
 
+    static constexpr uint32_t MAX_CONSECUTIVE_FAILURES = 3;
+
     static esp_err_t begin();
 
     static void update();
@@ -32,6 +33,16 @@ public:
 
     static const VEBusTelemetry& getTelemetry();
 
+    // Communication recovery interface.
+
+    static bool isRecoveryRequested();
+
+    static void resetCommunicationState();
+
+    static uint32_t getConsecutiveDCFailures();
+
+    static uint32_t getConsecutiveACFailures();
+
 private:
 
     static VEBusTelemetry telemetry;
@@ -39,6 +50,12 @@ private:
     static bool initialized;
 
     static uint32_t lastPollMs;
+
+    static uint32_t consecutiveDCFailures;
+
+    static uint32_t consecutiveACFailures;
+
+    static bool recoveryRequested;
 
     static uint32_t getTimeMs();
 
@@ -51,6 +68,13 @@ private:
     );
 
     static void invalidateStaleTelemetry();
+
+    static void invalidateAllTelemetry();
+
+    static void evaluatePollingResults(
+        bool dcSuccess,
+        bool acSuccess
+    );
 
     static void printDC();
 

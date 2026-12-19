@@ -1,4 +1,3 @@
-
 idf_component_register(
     SRCS
         "main.cpp"
@@ -6,12 +5,25 @@ idf_component_register(
         "USBHost.cpp"
         "MK3Transport.cpp"
         "VEBusMonitor.cpp"
-
+        "WiFiManager.cpp"
+        "WebServer.cpp"
+        "OTAManager.cpp"
+        "RollbackManager.cpp"
+        "RemoteLogger.cpp"
     INCLUDE_DIRS
         "../include"
-
     REQUIRES
         usb
         usb_host_cdc_acm
         usb_host_ftdi_vcp
+        esp_wifi
+        esp_event
+        esp_netif
+        nvs_flash
+        esp_http_server
+        mdns
+        app_update
+        esp_partition
+        esp_app_format
+        esp_timer
 )
