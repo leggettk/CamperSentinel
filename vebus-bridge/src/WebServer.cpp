@@ -651,39 +651,42 @@ hideRecovery();
 
         // Normal firmware verification state.
 
-setVerificationStatus(
-    "No Verification Pending",
-    "online"
-);
+        // Normal firmware verification state.
 
-// OTA Manager unavailable.
+        setVerificationStatus(
+            "No Verification Pending",
+            "online"
+        );
 
-if (!data.otaInitialized)
-{
-    setOTAAvailability(
-        false,
-        "Blocked: OTA Manager unavailable."
-    );
+        // OTA Manager unavailable.
 
-    return;
-}
+        if (!data.otaInitialized)
+        {
+            setOTAAvailability(
+                false,
+                "Blocked: OTA Manager unavailable."
+            );
 
-// Firmware update availability.
+            return;
+        }
 
-if (data.canUpload === true)
-{
-    setOTAAvailability(
-        true,
-        "Firmware updates available."
-    );
-}
-else
-{
-    setOTAAvailability(
-        false,
-        "The bridge is not permitting firmware updates."
-    );
-}
+        // Firmware update availability.
+
+        if (data.canUpload === true)
+        {
+            setOTAAvailability(
+                true,
+                "Firmware updates available."
+            );
+        }
+        else
+        {
+            setOTAAvailability(
+                false,
+                "The bridge is not permitting firmware updates."
+            );
+        }
+    }
     catch (error)
     {
         connection.textContent =
