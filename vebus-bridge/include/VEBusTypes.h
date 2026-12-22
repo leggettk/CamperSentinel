@@ -73,3 +73,17 @@ struct VEBusTelemetry
 
     bool mk3Connected = false;
 };
+struct VEBusSnapshot
+{
+    VEBusTelemetry telemetry;
+
+    bool initialized = false;
+
+    bool recoveryRequested = false;
+
+    uint32_t consecutiveDCFailures = 0;
+
+    uint32_t consecutiveACFailures = 0;
+
+    uint32_t snapshotTimeMs = 0;
+};

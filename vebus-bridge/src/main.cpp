@@ -191,6 +191,50 @@ static bool initializeNetwork()
 }
 
 // ==================================================
+// Telemetry Snapshot Startup Self-Test
+// ==================================================
+
+static bool testTelemetrySnapshot()
+{
+    ESP_LOGI(TAG, "Testing telemetry snapshot");
+
+    VEBusSnapshot snapshot{};
+
+    if (!VEBusMonitor::getSnapshot(snapshot))
+    {
+        ESP_LOGE(TAG, "Snapshot retrieval FAILED");
+
+        return false;
+    }
+
+    if (!snapshot.initialized ||
+        snapshot.telemetry.mk3Connected ||
+        snapshot.telemetry.dc.valid ||
+        snapshot.telemetry.ac.valid ||
+        snapshot.recoveryRequested ||
+        snapshot.consecutiveDCFailures != 0 ||
+        snapshot.consecutiveACFailures != 0 ||
+        snapshot.telemetry.ac.state != VEBusState::Unknown ||
+        snapshot.telemetry.ac.shoreStatus != ShorePowerStatus::Unknown)
+    {
+        ESP_LOGE(TAG, "Unexpected initial snapshot state");
+
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Snapshot retrieval PASSED");
+
+    ESP_LOGI(TAG, "Initial telemetry validity PASSED");
+
+    ESP_LOGI(TAG, "Initial communication state PASSED");
+
+    ESP_LOGI(TAG, "Initial failure counters PASSED");
+
+    ESP_LOGI(TAG, "Telemetry snapshot self-test PASSED");
+
+    return true;
+}
+// ==================================================
 // Initialize VE.Bus Services
 // ==================================================
 
@@ -222,16 +266,6 @@ static bool initializeVEBus()
     if (result != ESP_OK)
     {
         ESP_LOGE(TAG, "MK3 transport initialization failed: %s",
-                 esp_err_to_name(result));
-
-        return false;
-    }
-
-    result = VEBusMonitor::begin();
-
-    if (result != ESP_OK)
-    {
-        ESP_LOGE(TAG, "VE.Bus monitor initialization failed: %s",
                  esp_err_to_name(result));
 
         return false;
@@ -574,6 +608,41 @@ if (!rollbackMonitorReady &&
         "Using main-loop rollback monitoring fallback"
     );
 }
+// Initialize telemetry snapshot storage before
+// starting any services that may consume it.
+
+const esp_err_t monitorResult =
+    VEBusMonitor::begin();
+
+const bool monitorReady =
+    monitorResult == ESP_OK &&
+    testTelemetrySnapshot();
+
+if (!monitorReady)
+{
+    if (monitorResult != ESP_OK)
+    {
+        ESP_LOGE(
+            TAG,
+            "VE.Bus monitor initialization failed: %s",
+            esp_err_to_name(monitorResult)
+        );
+    }
+    else
+    {
+        ESP_LOGE(
+            TAG,
+            "VE.Bus telemetry snapshot self-test failed"
+        );
+    }
+}
+else
+{
+    ESP_LOGI(
+        TAG,
+        "VE.Bus telemetry snapshot storage ready"
+    );
+}
     // Start network services independently of VE.Bus.
 
     const bool networkReady = initializeNetwork();
@@ -585,7 +654,8 @@ if (!rollbackMonitorReady &&
 
     // Initialize inverter communication.
 
-    const bool vebusReady = initializeVEBus();
+    const bool vebusReady =
+    monitorReady && initializeVEBus();
 
     if (vebusReady)
 {
@@ -709,7 +779,7 @@ ESP_LOGI(
 
 ESP_LOGI(TAG, "=====================================");
 
-  
+
 // Main application loop.
 
 while (true)
@@ -724,18 +794,29 @@ while (true)
     }
 
     if (vebusReady)
+{
+    // Maintain and recover MK3 communication.
+
+    maintainMK3Connection();
+
+    // Only poll a verified MK3 connection.
+
+    if (mk3Verified)
     {
-        // Maintain and recover MK3 communication.
-
-        maintainMK3Connection();
-
-        // Only poll a verified MK3 connection.
-
-        if (mk3Verified)
-        {
-            VEBusMonitor::update();
-        }
+        VEBusMonitor::update();
     }
+    else
+    {
+        VEBusMonitor::updateDisconnected();
+    }
+}
+else if (monitorReady)
+{
+    // Maintain unavailable telemetry even if
+    // VE.Bus service initialization failed.
+
+    VEBusMonitor::updateDisconnected();
+}
 
     vTaskDelay(pdMS_TO_TICKS(100));
 }

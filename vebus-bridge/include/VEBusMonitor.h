@@ -4,6 +4,8 @@
 #include <stddef.h>
 
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #include "VEBusTypes.h"
 #include "VEBusProtocol.h"
@@ -25,6 +27,8 @@ public:
 
     static void update();
 
+    static void updateDisconnected();
+
     static bool pollDC();
 
     static bool pollAC();
@@ -32,7 +36,11 @@ public:
     static bool isConnected();
 
     static const VEBusTelemetry& getTelemetry();
+    // Thread-safe telemetry snapshot interface.
 
+static constexpr uint32_t SNAPSHOT_LOCK_TIMEOUT_MS = 100;
+
+static bool getSnapshot(VEBusSnapshot& snapshot);
     // Communication recovery interface.
 
     static bool isRecoveryRequested();
@@ -46,6 +54,11 @@ public:
 private:
 
     static VEBusTelemetry telemetry;
+    static VEBusSnapshot publishedSnapshot;
+
+static SemaphoreHandle_t snapshotMutex;
+
+static void publishSnapshot();
 
     static bool initialized;
 

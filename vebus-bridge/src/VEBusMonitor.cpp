@@ -11,6 +11,10 @@ static const char* TAG = "VEBusMonitor";
 
 VEBusTelemetry VEBusMonitor::telemetry = {};
 
+VEBusSnapshot VEBusMonitor::publishedSnapshot = {};
+
+SemaphoreHandle_t VEBusMonitor::snapshotMutex = nullptr;
+
 bool VEBusMonitor::initialized = false;
 
 uint32_t VEBusMonitor::lastPollMs = 0;
@@ -24,11 +28,26 @@ bool VEBusMonitor::recoveryRequested = false;
 esp_err_t VEBusMonitor::begin()
 {
     if (initialized)
-    {
-        return ESP_OK;
-    }
+{
+    return ESP_OK;
+}
 
-    telemetry = VEBusTelemetry{};
+// Create the telemetry snapshot mutex.
+
+snapshotMutex = xSemaphoreCreateMutex();
+
+if (snapshotMutex == nullptr)
+{
+    ESP_LOGE(TAG, "Failed to create telemetry snapshot mutex");
+
+    return ESP_ERR_NO_MEM;
+}
+
+// Initialize telemetry storage.
+
+telemetry = VEBusTelemetry{};
+
+publishedSnapshot = VEBusSnapshot{};
 
     lastPollMs = 0;
 
@@ -39,6 +58,10 @@ esp_err_t VEBusMonitor::begin()
     recoveryRequested = false;
 
     initialized = true;
+
+    // Publish the initial monitor state.
+
+publishSnapshot();
 
     ESP_LOGI(
         TAG,
@@ -99,6 +122,136 @@ const VEBusTelemetry& VEBusMonitor::getTelemetry()
 {
     return telemetry;
 }
+
+// ==================================================
+// Publish thread-safe telemetry snapshot
+// ==================================================
+
+void VEBusMonitor::publishSnapshot()
+{
+    if (snapshotMutex == nullptr)
+    {
+        return;
+    }
+
+    VEBusSnapshot snapshot{};
+
+    snapshot.telemetry = telemetry;
+
+    snapshot.initialized = initialized;
+
+    snapshot.recoveryRequested = recoveryRequested;
+
+    snapshot.consecutiveDCFailures =
+        consecutiveDCFailures;
+
+    snapshot.consecutiveACFailures =
+        consecutiveACFailures;
+
+    snapshot.snapshotTimeMs = getTimeMs();
+
+    if (xSemaphoreTake(
+            snapshotMutex,
+            pdMS_TO_TICKS(SNAPSHOT_LOCK_TIMEOUT_MS))
+        != pdTRUE)
+    {
+        ESP_LOGW(TAG, "Telemetry snapshot publish timed out");
+
+        return;
+    }
+
+    publishedSnapshot = snapshot;
+
+    xSemaphoreGive(snapshotMutex);
+}
+
+// ==================================================
+// Retrieve thread-safe telemetry snapshot
+// ==================================================
+
+bool VEBusMonitor::getSnapshot(VEBusSnapshot& snapshot)
+{
+    // Default to unavailable data.
+
+    snapshot = VEBusSnapshot{};
+
+    if (snapshotMutex == nullptr)
+    {
+        return false;
+    }
+
+    if (xSemaphoreTake(
+            snapshotMutex,
+            pdMS_TO_TICKS(SNAPSHOT_LOCK_TIMEOUT_MS))
+        != pdTRUE)
+    {
+        return false;
+    }
+
+    // Copy the published snapshot.
+
+    snapshot = publishedSnapshot;
+
+    xSemaphoreGive(snapshotMutex);
+
+    if (!snapshot.initialized)
+{
+    return false;
+}
+
+const uint32_t now = getTimeMs();
+
+// Verify that the published snapshot is still fresh.
+
+const bool snapshotExpired =
+    (now - snapshot.snapshotTimeMs) >=
+        TELEMETRY_TIMEOUT_MS;
+
+// Verify the current MK3 transport status.
+
+const bool transportHealthy =
+    MK3Transport::isConnected() &&
+    !MK3Transport::hasReceiveError();
+
+if (snapshotExpired ||
+    !transportHealthy ||
+    snapshot.recoveryRequested)
+{
+    snapshot.telemetry.mk3Connected = false;
+}
+
+// Validate DC telemetry.
+
+auto& dc = snapshot.telemetry.dc;
+
+if (!snapshot.telemetry.mk3Connected ||
+    (dc.valid &&
+     (now - dc.lastUpdateMs) >= TELEMETRY_TIMEOUT_MS))
+{
+    dc.valid = false;
+}
+
+// Validate AC telemetry.
+
+auto& ac = snapshot.telemetry.ac;
+
+if (!snapshot.telemetry.mk3Connected ||
+    (ac.valid &&
+     (now - ac.lastUpdateMs) >= TELEMETRY_TIMEOUT_MS))
+{
+    ac.valid = false;
+}
+
+if (!ac.valid)
+{
+    ac.state = VEBusState::Unknown;
+
+    ac.shoreStatus = ShorePowerStatus::Unknown;
+}
+
+return true;
+}
+
 // ==================================================
 // Communication recovery status
 // ==================================================
@@ -173,6 +326,9 @@ void VEBusMonitor::resetCommunicationState()
 
     lastPollMs =
         getTimeMs() - POLL_INTERVAL_MS;
+        // Publish the reset communication state.
+
+publishSnapshot();
 
     ESP_LOGI(
         TAG,
@@ -636,6 +792,8 @@ void VEBusMonitor::update()
 
     if (recoveryRequested)
     {
+        publishSnapshot();
+
         return;
     }
 
@@ -645,6 +803,8 @@ void VEBusMonitor::update()
 
     if (!telemetry.mk3Connected)
     {
+        publishSnapshot();
+
         return;
     }
 
@@ -654,6 +814,8 @@ void VEBusMonitor::update()
 
     if ((now - lastPollMs) < POLL_INTERVAL_MS)
     {
+        publishSnapshot();
+
         return;
     }
 
@@ -669,6 +831,8 @@ void VEBusMonitor::update()
 
     if (!telemetry.mk3Connected)
     {
+        publishSnapshot();
+
         return;
     }
 
@@ -682,6 +846,8 @@ void VEBusMonitor::update()
 
     if (!telemetry.mk3Connected)
     {
+        publishSnapshot();
+
         return;
     }
 
@@ -695,6 +861,8 @@ void VEBusMonitor::update()
 
     if (!telemetry.mk3Connected)
     {
+        publishSnapshot();
+
         return;
     }
 
@@ -704,4 +872,29 @@ void VEBusMonitor::update()
         dcSuccess,
         acSuccess
     );
+
+    // Publish the completed polling cycle,
+    // including communication health.
+
+    publishSnapshot();
+}
+// ==================================================
+// Maintain snapshot while MK3 is unavailable
+// ==================================================
+
+void VEBusMonitor::updateDisconnected()
+{
+    if (!initialized)
+    {
+        return;
+    }
+
+    // Ensure unverified or disconnected MK3
+    // connections cannot expose valid telemetry.
+
+    invalidateAllTelemetry();
+
+    // Maintain the snapshot heartbeat.
+
+    publishSnapshot();
 }
