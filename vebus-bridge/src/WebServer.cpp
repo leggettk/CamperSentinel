@@ -214,6 +214,70 @@ esp_err_t WebServer::rootHandler(
 .pending {
     color: #fbbf24;
 }
+    /* VE.Bus telemetry dashboard */
+
+.telemetry-grid {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+    margin-bottom: 20px;
+}
+
+.telemetry-tile {
+    background: #111827;
+    border: 1px solid #374151;
+    border-radius: 8px;
+    padding: 16px;
+    min-width: 0;
+}
+
+.telemetry-label {
+    color: #9ca3af;
+    font-size: 13px;
+    margin-bottom: 8px;
+}
+
+.telemetry-value {
+    color: #60a5fa;
+    font-size: 24px;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.telemetry-unavailable {
+    color: #6b7280;
+}
+
+.telemetry-section-title {
+    color: #d1d5db;
+    font-size: 16px;
+    margin-top: 24px;
+    margin-bottom: 8px;
+}
+
+.telemetry-status-row {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid #374151;
+}
+
+.telemetry-note {
+    color: #9ca3af;
+    font-size: 12px;
+    margin-top: 16px;
+}
+
+.telemetry-detail {
+    color: #9ca3af;
+    font-size: 14px;
+    margin-top: 8px;
+}
     </style>
 </head>
 
@@ -356,22 +420,747 @@ esp_err_t WebServer::rootHandler(
         </p>
     </div>
 
-    <div class="card">
+    <div class="card" id="telemetryCard">
 
-        <h3>Inverter Telemetry</h3>
+    <h3>Inverter Telemetry</h3>
 
-        <p class="muted">
-            Live inverter telemetry coming soon.
-        </p>
+    <div class="telemetry-status-row">
+        <span>MK3 Communication</span>
+        <span id="mk3Status" class="muted">
+            Connecting...
+        </span>
+    </div>
+
+    <div class="telemetry-status-row">
+        <span>Operating State</span>
+        <span id="inverterState" class="muted">
+            Unknown
+        </span>
+    </div>
+
+    <div class="telemetry-status-row">
+        <span>Shore Power</span>
+        <span id="shoreStatus" class="muted">
+            Unknown
+        </span>
+    </div>
+
+    <!-- DC Telemetry -->
+
+    <h4 class="telemetry-section-title">
+        DC Telemetry
+    </h4>
+
+    <p id="dcStatus" class="muted">
+        Waiting for DC telemetry...
+    </p>
+
+    <div class="telemetry-grid">
+
+        <div class="telemetry-tile">
+            <div class="telemetry-label">
+                Battery Voltage
+            </div>
+            <div id="batteryVoltage"
+                 class="telemetry-value telemetry-unavailable">
+                &mdash;
+            </div>
+        </div>
+
+        <div class="telemetry-tile">
+            <div class="telemetry-label">
+                Charging Current
+            </div>
+            <div id="chargerCurrent"
+                 class="telemetry-value telemetry-unavailable">
+                &mdash;
+            </div>
+        </div>
+
+        <div class="telemetry-tile">
+            <div class="telemetry-label">
+                Inverter Current
+            </div>
+            <div id="inverterCurrent"
+                 class="telemetry-value telemetry-unavailable">
+                &mdash;
+            </div>
+        </div>
+
+        <div class="telemetry-tile">
+            <div class="telemetry-label">
+                Net Battery Current
+            </div>
+            <div id="netCurrent"
+                 class="telemetry-value telemetry-unavailable">
+                &mdash;
+            </div>
+        </div>
+
+        <div class="telemetry-tile">
+            <div class="telemetry-label">
+                Net Battery Power
+            </div>
+            <div id="netPower"
+                 class="telemetry-value telemetry-unavailable">
+                &mdash;
+            </div>
+        </div>
 
     </div>
+
+    <!-- AC Telemetry -->
+
+    <h4 class="telemetry-section-title">
+        AC Telemetry
+    </h4>
+
+    <p id="acStatus" class="muted">
+        Waiting for AC telemetry...
+    </p>
+
+    <div class="telemetry-grid">
+
+        <div class="telemetry-tile">
+
+            <div class="telemetry-label">
+                AC Input
+            </div>
+
+            <div id="inputVoltage"
+                 class="telemetry-value telemetry-unavailable">
+                &mdash;
+            </div>
+
+            <div class="telemetry-detail">
+                Current:
+                <span id="inputCurrent">&mdash;</span>
+            </div>
+
+            <div class="telemetry-detail">
+                Apparent Power:
+                <span id="inputApparentPower">&mdash;</span>
+            </div>
+
+        </div>
+
+        <div class="telemetry-tile">
+
+            <div class="telemetry-label">
+                AC Output
+            </div>
+
+            <div id="outputVoltage"
+                 class="telemetry-value telemetry-unavailable">
+                &mdash;
+            </div>
+
+            <div class="telemetry-detail">
+                Current:
+                <span id="outputCurrent">&mdash;</span>
+            </div>
+
+            <div class="telemetry-detail">
+                Apparent Power:
+                <span id="outputApparentPower">&mdash;</span>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Communication Diagnostics -->
+
+    <h4 class="telemetry-section-title">
+        Communication Diagnostics
+    </h4>
+
+    <div class="telemetry-status-row">
+        <span>Snapshot Freshness</span>
+        <span id="snapshotFreshness" class="muted">
+            Unknown
+        </span>
+    </div>
+
+    <div class="telemetry-status-row">
+        <span>Snapshot Age</span>
+        <span id="snapshotAge" class="muted">
+            &mdash;
+        </span>
+    </div>
+
+    <div class="telemetry-status-row">
+        <span>Consecutive DC Failures</span>
+        <span id="dcFailures" class="muted">
+            &mdash;
+        </span>
+    </div>
+
+    <div class="telemetry-status-row">
+        <span>Consecutive AC Failures</span>
+        <span id="acFailures" class="muted">
+            &mdash;
+        </span>
+    </div>
+
+    <div class="telemetry-status-row">
+        <span>Recovery Requested</span>
+        <span id="recoveryRequested" class="muted">
+            Unknown
+        </span>
+    </div>
+
+    <p id="telemetryLastUpdate"
+       class="telemetry-note">
+        Waiting for telemetry API...
+    </p>
+
+    <p class="telemetry-note">
+        Automatic refresh: 2 seconds.
+        Positive net DC current indicates charging.
+        Negative net DC current indicates discharging.
+        AC apparent power is reported in VA.
+    </p>
+
+</div>
 
 <script>
 
 let confirming = false;
 let statusRequestInProgress = false;
 let firmwareCanConfirm = false;
+// ==================================================
+// VE.Bus telemetry configuration
+// ==================================================
 
+const TELEMETRY_REFRESH_MS = 2000;
+const TELEMETRY_REQUEST_TIMEOUT_MS = 4000;
+
+let telemetryRequestInProgress = false;
+
+const dcTelemetryFields = [
+    ["batteryVoltage", "V"],
+    ["chargerCurrent", "A"],
+    ["inverterCurrent", "A"],
+    ["netCurrent", "A"],
+    ["netPower", "W"]
+];
+
+const acTelemetryFields = [
+    ["inputVoltage", "V"],
+    ["inputCurrent", "A"],
+    ["inputApparentPower", "VA"],
+    ["outputVoltage", "V"],
+    ["outputCurrent", "A"],
+    ["outputApparentPower", "VA"]
+];
+// ==================================================
+// VE.Bus telemetry display helpers
+// ==================================================
+
+function setTelemetryStatus(id, message, color)
+{
+    const element =
+        document.getElementById(id);
+
+    element.textContent = message;
+    element.className = color;
+}
+
+function formatTelemetryMeasurement(value, unit)
+{
+    if (!Number.isFinite(value))
+    {
+        return "\u2014";
+    }
+
+    return value.toFixed(2) + " " + unit;
+}
+
+function setTelemetryMeasurement(id, value, unit)
+{
+    const element =
+        document.getElementById(id);
+
+    const available = Number.isFinite(value);
+
+    element.textContent =
+        formatTelemetryMeasurement(value, unit);
+
+    element.classList.toggle(
+        "telemetry-unavailable",
+        !available
+    );
+}
+
+function formatTelemetryAge(ageMs)
+{
+    if (!Number.isSafeInteger(ageMs) ||
+        ageMs < 0)
+    {
+        return "\u2014";
+    }
+
+    if (ageMs < 1000)
+    {
+        return ageMs + " ms";
+    }
+
+    return (ageMs / 1000).toFixed(2) + " s";
+}
+
+function updateTelemetryGroup(fields, data, valid)
+{
+    for (const [id, unit] of fields)
+    {
+        setTelemetryMeasurement(
+            id,
+            valid ? data[id] : null,
+            unit
+        );
+    }
+}
+
+function clearTelemetryMeasurements()
+{
+    updateTelemetryGroup(
+        dcTelemetryFields,
+        null,
+        false
+    );
+
+    updateTelemetryGroup(
+        acTelemetryFields,
+        null,
+        false
+    );
+
+    setTelemetryStatus(
+        "inverterState",
+        "Unknown",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "shoreStatus",
+        "Unknown",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "dcStatus",
+        "DC telemetry unavailable",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "acStatus",
+        "AC telemetry unavailable",
+        "muted"
+    );
+}
+    // ==================================================
+// VE.Bus telemetry response validation
+// ==================================================
+
+function isTelemetryCounter(value)
+{
+    return Number.isSafeInteger(value) &&
+           value >= 0;
+}
+
+function isTelemetryAge(value)
+{
+    return value === null ||
+           isTelemetryCounter(value);
+}
+
+function validateTelemetryGroup(group, fields)
+{
+    if (!group ||
+        typeof group.valid !== "boolean" ||
+        !isTelemetryAge(group.ageMs))
+    {
+        return false;
+    }
+
+    if (group.valid &&
+        group.ageMs === null)
+    {
+        return false;
+    }
+
+    for (const [field, unit] of fields)
+    {
+        const value = group[field];
+
+        if (value !== null &&
+            !Number.isFinite(value))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function validateTelemetryResponse(data)
+{
+    if (!data ||
+        data.schemaVersion !== 1 ||
+        typeof data.initialized !== "boolean" ||
+        typeof data.mk3Connected !== "boolean" ||
+        typeof data.snapshotFresh !== "boolean" ||
+        !isTelemetryCounter(data.snapshotAgeMs))
+    {
+        return false;
+    }
+
+    if (!validateTelemetryGroup(
+            data.dc,
+            dcTelemetryFields) ||
+        !validateTelemetryGroup(
+            data.ac,
+            acTelemetryFields))
+    {
+        return false;
+    }
+
+    if (typeof data.ac.state !== "string" ||
+        typeof data.ac.shoreStatus !== "string")
+    {
+        return false;
+    }
+
+    const diagnostics = data.diagnostics;
+
+    if (!diagnostics ||
+        !isTelemetryCounter(
+            diagnostics.consecutiveDCFailures) ||
+        !isTelemetryCounter(
+            diagnostics.consecutiveACFailures) ||
+        typeof diagnostics.recoveryRequested !== "boolean")
+    {
+        return false;
+    }
+
+    return true;
+}
+    // ==================================================
+// VE.Bus telemetry unavailable handling
+// ==================================================
+
+function setTelemetryUnavailable(message)
+{
+    clearTelemetryMeasurements();
+
+    setTelemetryStatus(
+        "mk3Status",
+        "Unknown",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "snapshotFreshness",
+        "Unknown",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "snapshotAge",
+        "\u2014",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "dcFailures",
+        "\u2014",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "acFailures",
+        "\u2014",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "recoveryRequested",
+        "Unknown",
+        "muted"
+    );
+
+    setTelemetryStatus(
+        "telemetryLastUpdate",
+        message,
+        "telemetry-note error"
+    );
+}
+    // ==================================================
+// VE.Bus telemetry rendering
+// ==================================================
+
+function renderTelemetry(data)
+{
+    const diagnostics = data.diagnostics;
+
+    const snapshotFresh =
+        data.initialized &&
+        data.snapshotFresh;
+
+    const mk3Connected =
+        snapshotFresh &&
+        data.mk3Connected &&
+        !diagnostics.recoveryRequested;
+
+    const dcValid =
+        mk3Connected && data.dc.valid;
+
+    const acValid =
+        mk3Connected && data.ac.valid;
+
+    // Update MK3 communication status.
+
+    if (!data.initialized)
+    {
+        setTelemetryStatus(
+            "mk3Status",
+            "Not Initialized",
+            "error"
+        );
+    }
+    else if (!snapshotFresh)
+    {
+        setTelemetryStatus(
+            "mk3Status",
+            "Telemetry Stale",
+            "error"
+        );
+    }
+    else if (diagnostics.recoveryRequested)
+    {
+        setTelemetryStatus(
+            "mk3Status",
+            "Recovery Requested",
+            "pending"
+        );
+    }
+    else if (mk3Connected)
+    {
+        setTelemetryStatus(
+            "mk3Status",
+            "Connected",
+            "online"
+        );
+    }
+    else
+    {
+        setTelemetryStatus(
+            "mk3Status",
+            "Disconnected",
+            "pending"
+        );
+    }
+
+    // Update DC measurements.
+
+    updateTelemetryGroup(
+        dcTelemetryFields,
+        data.dc,
+        dcValid
+    );
+
+    setTelemetryStatus(
+        "dcStatus",
+        dcValid
+            ? "Valid | Age: " +
+              formatTelemetryAge(data.dc.ageMs)
+            : "DC telemetry unavailable",
+        dcValid ? "online" : "muted"
+    );
+
+    // Update AC measurements.
+
+    updateTelemetryGroup(
+        acTelemetryFields,
+        data.ac,
+        acValid
+    );
+
+    setTelemetryStatus(
+        "acStatus",
+        acValid
+            ? "Valid | Age: " +
+              formatTelemetryAge(data.ac.ageMs)
+            : "AC telemetry unavailable",
+        acValid ? "online" : "muted"
+    );
+
+    // Update inverter operating state.
+
+    setTelemetryStatus(
+        "inverterState",
+        acValid ? data.ac.state : "Unknown",
+        acValid && data.ac.state !== "Unknown"
+            ? "value"
+            : "muted"
+    );
+
+    // Update shore power status.
+
+    let shoreColor = "muted";
+
+    if (acValid)
+    {
+        if (data.ac.shoreStatus === "Voltage in range")
+        {
+            shoreColor = "online";
+        }
+        else if (
+            data.ac.shoreStatus !== "Unknown")
+        {
+            shoreColor = "pending";
+        }
+    }
+
+    setTelemetryStatus(
+        "shoreStatus",
+        acValid ? data.ac.shoreStatus : "Unknown",
+        shoreColor
+    );
+
+    // Update snapshot diagnostics.
+
+    setTelemetryStatus(
+        "snapshotFreshness",
+        !data.initialized
+            ? "Unknown"
+            : snapshotFresh ? "Fresh" : "Stale",
+        !data.initialized
+            ? "muted"
+            : snapshotFresh ? "online" : "error"
+    );
+
+    setTelemetryStatus(
+        "snapshotAge",
+        formatTelemetryAge(data.snapshotAgeMs),
+        snapshotFresh ? "value" : "muted"
+    );
+
+    setTelemetryStatus(
+        "dcFailures",
+        snapshotFresh
+            ? String(diagnostics.consecutiveDCFailures)
+            : "\u2014",
+        !snapshotFresh
+            ? "muted"
+            : diagnostics.consecutiveDCFailures > 0
+                ? "pending"
+                : "online"
+    );
+
+    setTelemetryStatus(
+        "acFailures",
+        snapshotFresh
+            ? String(diagnostics.consecutiveACFailures)
+            : "\u2014",
+        !snapshotFresh
+            ? "muted"
+            : diagnostics.consecutiveACFailures > 0
+                ? "pending"
+                : "online"
+    );
+
+    setTelemetryStatus(
+        "recoveryRequested",
+        !snapshotFresh
+            ? "Unknown"
+            : diagnostics.recoveryRequested
+                ? "Yes"
+                : "No",
+        !snapshotFresh
+            ? "muted"
+            : diagnostics.recoveryRequested
+                ? "pending"
+                : "online"
+    );
+
+    // Record the last successful API response.
+
+    setTelemetryStatus(
+        "telemetryLastUpdate",
+        "API response received: " +
+            new Date().toLocaleTimeString(),
+        "telemetry-note"
+    );
+}
+    // ==================================================
+// VE.Bus telemetry API request
+// ==================================================
+
+async function updateTelemetry()
+{
+    if (telemetryRequestInProgress)
+    {
+        return;
+    }
+
+    telemetryRequestInProgress = true;
+
+    try
+    {
+        const response = await fetch(
+            "/api/telemetry",
+            {
+                cache: "no-store",
+                signal: AbortSignal.timeout(
+                    TELEMETRY_REQUEST_TIMEOUT_MS
+                )
+            }
+        );
+
+        if (!response.ok)
+        {
+            throw new Error(
+                "HTTP " + response.status
+            );
+        }
+
+        const data = await response.json();
+
+        if (!validateTelemetryResponse(data))
+        {
+            throw new Error(
+                "Invalid telemetry response"
+            );
+        }
+
+        renderTelemetry(data);
+    }
+    catch (error)
+    {
+        setTelemetryUnavailable(
+            "Telemetry unavailable - retrying..."
+        );
+    }
+    finally
+    {
+        telemetryRequestInProgress = false;
+    }
+}
+    // ==================================================
+// VE.Bus automatic telemetry polling
+// ==================================================
+
+async function pollTelemetry()
+{
+    await updateTelemetry();
+
+    setTimeout(
+        pollTelemetry,
+        TELEMETRY_REFRESH_MS
+    );
+}
 function setOTAAvailability(allowed, message)
 {
     const link =
@@ -800,6 +1589,10 @@ async function pollFirmwareStatus()
 }
 
 pollFirmwareStatus();
+
+pollTelemetry();
+
+</script>
 
 </script>
 
