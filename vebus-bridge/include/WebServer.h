@@ -42,6 +42,7 @@ private:
     static esp_err_t firmwareStatusHandler(
         httpd_req_t* request
     );
+    static esp_err_t telemetryHandler(httpd_req_t* req);
 
     static esp_err_t firmwareConfirmHandler(
         httpd_req_t* request

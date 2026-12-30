@@ -18,6 +18,11 @@
 #include "esp_app_format.h"
 #include <cstring>
 #include <cstdio>
+#include "VEBusMonitor.h"
+#include "VEBusProtocol.h"
+
+#include <cmath>
+#include <inttypes.h>
 
 static const char* TAG = "WebServer";
 
@@ -958,7 +963,37 @@ if (result != ESP_OK)
 }
 
 ESP_LOGI(TAG, "Firmware verification endpoints registered");
+// Register VE.Bus telemetry endpoint.
 
+httpd_uri_t telemetryUri = {};
+
+telemetryUri.uri = "/api/telemetry";
+telemetryUri.method = HTTP_GET;
+telemetryUri.handler = telemetryHandler;
+telemetryUri.user_ctx = nullptr;
+
+esp_err_t telemetryResult =
+    httpd_register_uri_handler(
+        server,
+        &telemetryUri
+    );
+
+if (telemetryResult != ESP_OK)
+{
+    ESP_LOGE(
+        TAG,
+        "Failed to register telemetry endpoint: %s",
+        esp_err_to_name(telemetryResult)
+    );
+
+    httpd_stop(server);
+
+    server = nullptr;
+
+    return telemetryResult;
+}
+
+ESP_LOGI(TAG, "Telemetry endpoint registered");
 // Register remote logging endpoints.
 
 httpd_uri_t logsUri = {};
@@ -2224,6 +2259,305 @@ pollFirmwareStatus();
         request,
         page,
         HTTPD_RESP_USE_STRLEN
+    );
+}
+// ==================================================
+// JSON Telemetry Helpers
+// ==================================================
+
+static void formatTelemetryValue(
+    char* buffer,
+    size_t bufferSize,
+    bool valid,
+    double value)
+{
+    if (!valid || !std::isfinite(value))
+    {
+        snprintf(buffer, bufferSize, "null");
+
+        return;
+    }
+
+    snprintf(buffer, bufferSize, "%.2f", value);
+}
+static void formatTelemetryAge(
+    char* buffer,
+    size_t bufferSize,
+    bool valid,
+    uint32_t nowMs,
+    uint32_t lastUpdateMs)
+{
+    if (!valid)
+    {
+        snprintf(buffer, bufferSize, "null");
+
+        return;
+    }
+
+    const uint32_t ageMs =
+        nowMs - lastUpdateMs;
+
+    snprintf(
+        buffer,
+        bufferSize,
+        "%" PRIu32,
+        ageMs
+    );
+}
+// ==================================================
+// VE.Bus Telemetry API
+// ==================================================
+
+esp_err_t WebServer::telemetryHandler(httpd_req_t* req)
+{
+    httpd_resp_set_type(req, "application/json");
+
+    httpd_resp_set_hdr(
+        req,
+        "Cache-Control",
+        "no-store"
+    );
+
+    VEBusSnapshot snapshot{};
+
+    if (!VEBusMonitor::getSnapshot(snapshot))
+    {
+        httpd_resp_set_status(
+            req,
+            "503 Service Unavailable"
+        );
+
+        return httpd_resp_sendstr(
+            req,
+            "{\"error\":\"Telemetry snapshot unavailable\"}"
+        );
+    }
+
+    const uint32_t nowMs =
+        static_cast<uint32_t>(
+            esp_timer_get_time() / 1000
+        );
+
+    const uint32_t snapshotAgeMs =
+        nowMs - snapshot.snapshotTimeMs;
+
+    const bool snapshotFresh =
+    snapshotAgeMs < VEBusMonitor::TELEMETRY_TIMEOUT_MS;
+
+const auto& dc = snapshot.telemetry.dc;
+const auto& ac = snapshot.telemetry.ac;
+
+const bool mk3Connected =
+    snapshotFresh &&
+    snapshot.telemetry.mk3Connected &&
+    !snapshot.recoveryRequested;
+
+const bool dcValid =
+    mk3Connected &&
+    dc.valid &&
+    (nowMs - dc.lastUpdateMs) <
+        VEBusMonitor::TELEMETRY_TIMEOUT_MS;
+
+const bool acValid =
+    mk3Connected &&
+    ac.valid &&
+    (nowMs - ac.lastUpdateMs) <
+        VEBusMonitor::TELEMETRY_TIMEOUT_MS;
+
+    // DC telemetry buffers.
+
+    char dcAge[16];
+    char batteryVoltage[32];
+    char inverterCurrent[32];
+    char chargerCurrent[32];
+    char netCurrent[32];
+    char netPower[32];
+
+    // AC telemetry buffers.
+
+    char acAge[16];
+    char inputVoltage[32];
+    char inputCurrent[32];
+    char inputApparentPower[32];
+    char outputVoltage[32];
+    char outputCurrent[32];
+    char outputApparentPower[32];
+
+    // Format DC telemetry.
+
+    formatTelemetryAge(
+        dcAge, sizeof(dcAge),
+        dcValid, nowMs, dc.lastUpdateMs
+    );
+
+    formatTelemetryValue(
+        batteryVoltage, sizeof(batteryVoltage),
+        dcValid, dc.batteryVoltage
+    );
+
+    formatTelemetryValue(
+        inverterCurrent, sizeof(inverterCurrent),
+        dcValid, dc.inverterCurrent
+    );
+
+    formatTelemetryValue(
+        chargerCurrent, sizeof(chargerCurrent),
+        dcValid, dc.chargerCurrent
+    );
+
+    formatTelemetryValue(
+        netCurrent, sizeof(netCurrent),
+        dcValid, dc.netCurrent
+    );
+
+    formatTelemetryValue(
+        netPower, sizeof(netPower),
+        dcValid, dc.netPower
+    );
+
+    // Format AC telemetry.
+
+    formatTelemetryAge(
+        acAge, sizeof(acAge),
+        acValid, nowMs, ac.lastUpdateMs
+    );
+
+    formatTelemetryValue(
+        inputVoltage, sizeof(inputVoltage),
+        acValid, ac.inputVoltage
+    );
+
+    formatTelemetryValue(
+        inputCurrent, sizeof(inputCurrent),
+        acValid, ac.inputCurrent
+    );
+
+    formatTelemetryValue(
+        inputApparentPower, sizeof(inputApparentPower),
+        acValid, ac.inputApparentPower
+    );
+
+    formatTelemetryValue(
+        outputVoltage, sizeof(outputVoltage),
+        acValid, ac.outputVoltage
+    );
+
+    formatTelemetryValue(
+        outputCurrent, sizeof(outputCurrent),
+        acValid, ac.outputCurrent
+    );
+
+    formatTelemetryValue(
+        outputApparentPower, sizeof(outputApparentPower),
+        acValid, ac.outputApparentPower
+    );
+
+    const char* state =
+        acValid
+            ? VEBusProtocol::stateToString(ac.state)
+            : "Unknown";
+
+    const char* shoreStatus =
+        acValid
+            ? VEBusProtocol::shoreStatusToString(ac.shoreStatus)
+            : "Unknown";
+
+    // Serialize telemetry snapshot.
+
+    char response[1536];
+
+    const int length = snprintf(
+        response,
+        sizeof(response),
+
+        "{"
+            "\"schemaVersion\":1,"
+            "\"initialized\":%s,"
+            "\"mk3Connected\":%s,"
+            "\"snapshotAgeMs\":%" PRIu32 ","
+            "\"snapshotFresh\":%s,"
+
+            "\"dc\":{"
+                "\"valid\":%s,"
+                "\"ageMs\":%s,"
+                "\"batteryVoltage\":%s,"
+                "\"inverterCurrent\":%s,"
+                "\"chargerCurrent\":%s,"
+                "\"netCurrent\":%s,"
+                "\"netPower\":%s"
+            "},"
+
+            "\"ac\":{"
+                "\"valid\":%s,"
+                "\"ageMs\":%s,"
+                "\"inputVoltage\":%s,"
+                "\"inputCurrent\":%s,"
+                "\"inputApparentPower\":%s,"
+                "\"outputVoltage\":%s,"
+                "\"outputCurrent\":%s,"
+                "\"outputApparentPower\":%s,"
+                "\"state\":\"%s\","
+                "\"shoreStatus\":\"%s\""
+            "},"
+
+            "\"diagnostics\":{"
+                "\"consecutiveDCFailures\":%" PRIu32 ","
+                "\"consecutiveACFailures\":%" PRIu32 ","
+                "\"recoveryRequested\":%s"
+            "}"
+        "}",
+
+        snapshot.initialized ? "true" : "false",
+        mk3Connected ? "true" : "false",
+        snapshotAgeMs,
+        snapshotFresh ? "true" : "false",
+
+        dcValid ? "true" : "false",
+        dcAge,
+        batteryVoltage,
+        inverterCurrent,
+        chargerCurrent,
+        netCurrent,
+        netPower,
+
+        acValid ? "true" : "false",
+        acAge,
+        inputVoltage,
+        inputCurrent,
+        inputApparentPower,
+        outputVoltage,
+        outputCurrent,
+        outputApparentPower,
+        state,
+        shoreStatus,
+
+        snapshot.consecutiveDCFailures,
+        snapshot.consecutiveACFailures,
+        snapshot.recoveryRequested ? "true" : "false"
+    );
+
+    // Prevent incomplete JSON responses.
+
+    if (length < 0 ||
+        static_cast<size_t>(length) >= sizeof(response))
+    {
+        ESP_LOGE(TAG, "Telemetry JSON serialization failed");
+
+        httpd_resp_set_status(
+            req,
+            "500 Internal Server Error"
+        );
+
+        return httpd_resp_sendstr(
+            req,
+            "{\"error\":\"Telemetry serialization failed\"}"
+        );
+    }
+
+    return httpd_resp_send(
+        req,
+        response,
+        length
     );
 }
 esp_err_t WebServer::firmwareStatusHandler(
