@@ -10,6 +10,8 @@ idf_component_register(
         "OTAManager.cpp"
         "RollbackManager.cpp"
         "RemoteLogger.cpp"
+        "HealthMonitor.cpp"
+        "MK3Health.cpp"
     INCLUDE_DIRS
         "../include"
     REQUIRES
@@ -26,4 +28,6 @@ idf_component_register(
         esp_partition
         esp_app_format
         esp_timer
+        heap
+        esp_system
 )

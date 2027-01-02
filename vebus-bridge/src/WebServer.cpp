@@ -20,6 +20,7 @@
 #include <cstdio>
 #include "VEBusMonitor.h"
 #include "VEBusProtocol.h"
+#include "HealthMonitor.h"
 
 #include <cmath>
 #include <inttypes.h>
@@ -29,6 +30,12 @@ static const char* TAG = "WebServer";
 httpd_handle_t WebServer::server = nullptr;
 
 std::atomic<bool> WebServer::running{false};
+std::atomic<bool>
+    WebServer::stackMeasurementValid{false};
+
+std::atomic<uint32_t>
+    WebServer::minimumFreeStackBytes{0};
+
 
 bool WebServer::mdnsInitialized = false;
 
@@ -1617,17 +1624,70 @@ pollTelemetry();
         HTTPD_RESP_USE_STRLEN
     );
 }
+void WebServer::sampleStackHealth()
+{
+    const uint32_t freeStackBytes =
+        static_cast<uint32_t>(
+            uxTaskGetStackHighWaterMark(nullptr)
+        );
+
+    // Reject measurements outside the configured
+    // HTTP task stack size.
+
+    if (freeStackBytes > HTTP_STACK_SIZE_BYTES)
+    {
+        return;
+    }
+
+    minimumFreeStackBytes.store(freeStackBytes);
+
+    stackMeasurementValid.store(true);
+}
+HTTPHealthSnapshot WebServer::getHealthSnapshot()
+{
+    HTTPHealthSnapshot snapshot{};
+
+    snapshot.running = isRunning();
+
+    snapshot.stackSizeBytes =
+        HTTP_STACK_SIZE_BYTES;
+
+    if (snapshot.running &&
+        stackMeasurementValid.load())
+    {
+        const uint32_t freeStackBytes =
+            minimumFreeStackBytes.load();
+
+        if (freeStackBytes <= HTTP_STACK_SIZE_BYTES)
+        {
+            snapshot.stackMeasurementValid = true;
+
+            snapshot.minimumFreeStackBytes =
+                freeStackBytes;
+
+            snapshot.peakUsedStackBytes =
+                HTTP_STACK_SIZE_BYTES -
+                freeStackBytes;
+        }
+    }
+
+    return snapshot;
+}
 esp_err_t WebServer::begin()
 {
     if (isRunning())
     {
         return ESP_OK;
     }
+    // Reset health measurements for the new HTTP task.
 
+stackMeasurementValid.store(false);
+
+minimumFreeStackBytes.store(0);
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
 
     config.server_port = 80;
-config.stack_size = 8192;
+config.stack_size = HTTP_STACK_SIZE_BYTES;
 config.max_uri_handlers = 12;
 config.max_resp_headers = 12;
 config.lru_purge_enable = true;
@@ -1787,6 +1847,36 @@ if (telemetryResult != ESP_OK)
 }
 
 ESP_LOGI(TAG, "Telemetry endpoint registered");
+// Register system health endpoint.
+
+httpd_uri_t healthUri = {};
+
+healthUri.uri = "/api/health";
+healthUri.method = HTTP_GET;
+healthUri.handler = &WebServer::healthHandler;
+healthUri.user_ctx = nullptr;
+
+result = httpd_register_uri_handler(
+    server,
+    &healthUri
+);
+
+if (result != ESP_OK)
+{
+    ESP_LOGE(
+        TAG,
+        "Failed to register health endpoint: %s",
+        esp_err_to_name(result)
+    );
+
+    httpd_stop(server);
+
+    server = nullptr;
+
+    return result;
+}
+
+ESP_LOGI(TAG, "Health endpoint registered");
 // Register remote logging endpoints.
 
 httpd_uri_t logsUri = {};
@@ -3103,6 +3193,7 @@ static void formatTelemetryAge(
 
 esp_err_t WebServer::telemetryHandler(httpd_req_t* req)
 {
+    sampleStackHealth();
     httpd_resp_set_type(req, "application/json");
 
     httpd_resp_set_hdr(
@@ -3353,9 +3444,271 @@ const bool acValid =
         length
     );
 }
+esp_err_t WebServer::healthHandler(
+    httpd_req_t* req)
+{
+    sampleStackHealth();
+
+    const HealthSnapshot snapshot =
+        HealthMonitor::getSnapshot();
+
+    // Format optional Wi-Fi measurements.
+
+    char rssi[16] = "null";
+
+    if (snapshot.wifi.rssiValid)
+    {
+        snprintf(
+            rssi,
+            sizeof(rssi),
+            "%d",
+            static_cast<int>(snapshot.wifi.rssi)
+        );
+    }
+
+    // Format optional VE.Bus measurements.
+
+    const char* mk3Connected = "null";
+    const char* recoveryRequested = "null";
+
+    char dcFailures[16] = "null";
+    char acFailures[16] = "null";
+
+    if (snapshot.vebusSnapshotValid &&
+        snapshot.vebusSnapshotFresh)
+    {
+        mk3Connected =
+            snapshot.mk3Connected ? "true" : "false";
+
+        recoveryRequested =
+            snapshot.mk3RecoveryRequested ?
+                "true" : "false";
+
+        snprintf(
+            dcFailures,
+            sizeof(dcFailures),
+            "%" PRIu32,
+            snapshot.consecutiveDCFailures
+        );
+
+        snprintf(
+            acFailures,
+            sizeof(acFailures),
+            "%" PRIu32,
+            snapshot.consecutiveACFailures
+        );
+    }
+
+    // Format optional HTTP stack measurements.
+
+    char minimumFreeStack[16] = "null";
+    char peakUsedStack[16] = "null";
+
+    if (snapshot.http.stackMeasurementValid)
+    {
+        snprintf(
+            minimumFreeStack,
+            sizeof(minimumFreeStack),
+            "%" PRIu32,
+            snapshot.http.minimumFreeStackBytes
+        );
+
+        snprintf(
+            peakUsedStack,
+            sizeof(peakUsedStack),
+            "%" PRIu32,
+            snapshot.http.peakUsedStackBytes
+        );
+    }
+
+    // Construct the JSON response.
+
+    char response[2048];
+
+    const int length = snprintf(
+        response,
+        sizeof(response),
+
+        "{"
+            "\"schemaVersion\":1,"
+
+            "\"system\":{"
+                "\"uptimeSeconds\":%" PRIu64 ","
+                "\"resetReason\":%d,"
+                "\"resetReasonText\":\"%s\""
+            "},"
+
+            "\"memory\":{"
+                "\"internal\":{"
+                    "\"totalBytes\":%zu,"
+                    "\"freeBytes\":%zu,"
+                    "\"minimumFreeBytes\":%zu,"
+                    "\"largestFreeBlockBytes\":%zu"
+                "},"
+                "\"psram\":{"
+                    "\"totalBytes\":%zu,"
+                    "\"freeBytes\":%zu,"
+                    "\"minimumFreeBytes\":%zu,"
+                    "\"largestFreeBlockBytes\":%zu"
+                "}"
+            "},"
+
+            "\"wifi\":{"
+                "\"connected\":%s,"
+                "\"rssi\":%s,"
+                "\"connectionAttempts\":%" PRIu32 ","
+                "\"successfulConnections\":%" PRIu32 ","
+                "\"disconnections\":%" PRIu32 ","
+                "\"reconnections\":%" PRIu32 ","
+                "\"lastDisconnectReason\":%" PRIu32
+            "},"
+
+            "\"mk3\":{"
+                "\"snapshotValid\":%s,"
+                "\"snapshotFresh\":%s,"
+                "\"connected\":%s,"
+                "\"recoveryRequested\":%s,"
+                "\"consecutiveDCFailures\":%s,"
+                "\"consecutiveACFailures\":%s,"
+                "\"connectionAttempts\":%" PRIu32 ","
+                "\"successfulConnections\":%" PRIu32 ","
+                "\"failedConnections\":%" PRIu32 ","
+                "\"reconnections\":%" PRIu32 ","
+                "\"connectionLosses\":%" PRIu32 ","
+                "\"recoveryRequests\":%" PRIu32 ","
+                "\"successfulDCPolls\":%" PRIu32 ","
+                "\"failedDCPolls\":%" PRIu32 ","
+                "\"successfulACPolls\":%" PRIu32 ","
+                "\"failedACPolls\":%" PRIu32
+            "},"
+
+            "\"http\":{"
+                "\"running\":%s,"
+                "\"stackMeasurementValid\":%s,"
+                "\"stackSizeBytes\":%" PRIu32 ","
+                "\"minimumFreeStackBytes\":%s,"
+                "\"peakUsedStackBytes\":%s"
+            "}"
+        "}",
+
+        // System
+
+        snapshot.uptimeSeconds,
+        static_cast<int>(snapshot.resetReason),
+        HealthMonitor::resetReasonToString(
+            snapshot.resetReason
+        ),
+
+        // Internal memory
+
+        snapshot.internalHeapTotal,
+        snapshot.internalHeapFree,
+        snapshot.internalHeapMinimum,
+        snapshot.internalHeapLargestBlock,
+
+        // PSRAM
+
+        snapshot.psramTotal,
+        snapshot.psramFree,
+        snapshot.psramMinimum,
+        snapshot.psramLargestBlock,
+
+        // Wi-Fi
+
+        snapshot.wifi.connected ? "true" : "false",
+        rssi,
+        snapshot.wifi.connectionAttempts,
+        snapshot.wifi.successfulConnections,
+        snapshot.wifi.disconnections,
+        snapshot.wifi.reconnections,
+        snapshot.wifi.lastDisconnectReason,
+
+        // MK3 current communication state
+
+        snapshot.vebusSnapshotValid ?
+            "true" : "false",
+
+        snapshot.vebusSnapshotFresh ?
+            "true" : "false",
+
+        mk3Connected,
+        recoveryRequested,
+        dcFailures,
+        acFailures,
+
+        // MK3 lifetime statistics
+
+        snapshot.mk3.connectionAttempts,
+        snapshot.mk3.successfulConnections,
+        snapshot.mk3.failedConnections,
+        snapshot.mk3.reconnections,
+        snapshot.mk3.connectionLosses,
+        snapshot.mk3.recoveryRequests,
+        snapshot.mk3.successfulDCPolls,
+        snapshot.mk3.failedDCPolls,
+        snapshot.mk3.successfulACPolls,
+        snapshot.mk3.failedACPolls,
+
+        // HTTP server
+
+        snapshot.http.running ?
+            "true" : "false",
+
+        snapshot.http.stackMeasurementValid ?
+            "true" : "false",
+
+        snapshot.http.stackSizeBytes,
+        minimumFreeStack,
+        peakUsedStack
+    );
+
+    // Reject formatting errors or truncated JSON.
+
+    if (length < 0 ||
+        static_cast<size_t>(length) >= sizeof(response))
+    {
+        ESP_LOGE(
+            TAG,
+            "Health JSON formatting failed"
+        );
+
+        return httpd_resp_send_err(
+            req,
+            HTTPD_500_INTERNAL_SERVER_ERROR,
+            "Health JSON formatting failed"
+        );
+    }
+
+    // Prevent clients from caching health data.
+
+    httpd_resp_set_type(
+        req,
+        "application/json"
+    );
+
+    httpd_resp_set_hdr(
+        req,
+        "Cache-Control",
+        "no-store"
+    );
+
+    const esp_err_t result =
+        httpd_resp_send(
+            req,
+            response,
+            length
+        );
+
+    // Capture stack usage incurred during this request.
+
+    sampleStackHealth();
+
+    return result;
+}
 esp_err_t WebServer::firmwareStatusHandler(
     httpd_req_t* request)
 {
+    sampleStackHealth();
     const esp_app_desc_t* app =
         esp_app_get_description();
 

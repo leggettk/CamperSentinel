@@ -16,6 +16,8 @@
 #include "OTAManager.h"
 #include "RollbackManager.h"
 #include "RemoteLogger.h"
+#include "HealthMonitor.h"
+#include "MK3Health.h"
 
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
@@ -282,12 +284,16 @@ static bool initializeVEBus()
 
 static bool connectMK3()
 {
+    MK3Health::recordConnectionAttempt();
+
     ESP_LOGI(TAG, "Attempting MK3 connection");
 
     esp_err_t result = MK3Transport::connect();
 
     if (result != ESP_OK)
     {
+        MK3Health::recordConnectionFailure();
+
         ESP_LOGW(
             TAG,
             "MK3 connection failed: %s",
@@ -305,6 +311,8 @@ static bool connectMK3()
 
     if (!MK3TransportChecks::run())
     {
+        MK3Health::recordConnectionFailure();
+
         ESP_LOGE(
             TAG,
             "MK3 communication test failed"
@@ -320,6 +328,8 @@ static bool connectMK3()
     if (!MK3Transport::isConnected() ||
         MK3Transport::hasReceiveError())
     {
+        MK3Health::recordConnectionFailure();
+
         ESP_LOGW(
             TAG,
             "MK3 transport became unavailable "
@@ -335,6 +345,8 @@ static bool connectMK3()
     // telemetry from the previous connection.
 
     VEBusMonitor::resetCommunicationState();
+
+    MK3Health::recordConnectionSuccess();
 
     ESP_LOGI(
         TAG,
@@ -376,9 +388,11 @@ static void maintainMK3Connection()
 
     // Handle loss of a previously verified connection.
 
-    if (mk3Verified)
-    {
-        if (recoveryRequested)
+if (mk3Verified)
+{
+    MK3Health::recordConnectionLoss();
+
+    if (recoveryRequested)
         {
             ESP_LOGW(
                 TAG,
@@ -778,7 +792,11 @@ ESP_LOGI(
 );
 
 ESP_LOGI(TAG, "=====================================");
+// ==================================================
+// Initial runtime health baseline
+// ==================================================
 
+HealthMonitor::logSnapshot();
 
 // Main application loop.
 

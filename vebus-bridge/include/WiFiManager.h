@@ -8,7 +8,24 @@
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_timer.h"
+// ==================================================
+// Wi-Fi health snapshot
+// ==================================================
 
+struct WiFiHealthSnapshot
+{
+    bool connected = false;
+
+    bool rssiValid = false;
+    int8_t rssi = -127;
+
+    uint32_t connectionAttempts = 0;
+    uint32_t successfulConnections = 0;
+    uint32_t disconnections = 0;
+    uint32_t reconnections = 0;
+
+    uint32_t lastDisconnectReason = 0;
+};
 class WiFiManager
 {
 public:
@@ -31,7 +48,7 @@ public:
     );
 
     static int8_t getRSSI();
-
+    static WiFiHealthSnapshot getHealthSnapshot();
 private:
 
     static bool initialized;
@@ -41,6 +58,18 @@ private:
     static std::atomic<bool> stationStarted;
 
     static std::atomic<uint32_t> retryDelayMs;
+
+    // Wi-Fi health counters
+
+static std::atomic<uint32_t> connectionAttempts;
+
+static std::atomic<uint32_t> successfulConnections;
+
+static std::atomic<uint32_t> disconnections;
+
+static std::atomic<uint32_t> reconnections;
+
+static std::atomic<uint32_t> lastDisconnectReason;
 
     static esp_netif_t* stationNetif;
 

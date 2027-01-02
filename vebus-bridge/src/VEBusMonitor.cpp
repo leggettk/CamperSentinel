@@ -3,6 +3,7 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "MK3Health.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -513,6 +514,8 @@ bool VEBusMonitor::pollDC()
             sizeof(response),
             responseLength))
     {
+        MK3Health::recordDCPoll(false);
+
         ESP_LOGW(TAG, "DC telemetry request failed");
 
         return false;
@@ -524,10 +527,14 @@ bool VEBusMonitor::pollDC()
             telemetry.dc,
             getTimeMs()))
     {
+        MK3Health::recordDCPoll(false);
+
         ESP_LOGW(TAG, "DC telemetry decode failed");
 
         return false;
     }
+
+    MK3Health::recordDCPoll(true);
 
     printDC();
 
@@ -547,6 +554,8 @@ bool VEBusMonitor::pollAC()
             sizeof(response),
             responseLength))
     {
+        MK3Health::recordACPoll(false);
+
         ESP_LOGW(TAG, "AC telemetry request failed");
 
         return false;
@@ -558,10 +567,14 @@ bool VEBusMonitor::pollAC()
             telemetry.ac,
             getTimeMs()))
     {
+        MK3Health::recordACPoll(false);
+
         ESP_LOGW(TAG, "AC telemetry decode failed");
 
         return false;
     }
+
+    MK3Health::recordACPoll(true);
 
     printAC();
 
@@ -755,11 +768,16 @@ void VEBusMonitor::evaluatePollingResults(
     // is required.
 
     if (consecutiveDCFailures >=
-            MAX_CONSECUTIVE_FAILURES ||
-        consecutiveACFailures >=
-            MAX_CONSECUTIVE_FAILURES)
+        MAX_CONSECUTIVE_FAILURES ||
+    consecutiveACFailures >=
+        MAX_CONSECUTIVE_FAILURES)
+{
+    if (!recoveryRequested)
     {
-        recoveryRequested = true;
+        MK3Health::recordRecoveryRequest();
+    }
+
+    recoveryRequested = true;
 
         ESP_LOGE(
             TAG,

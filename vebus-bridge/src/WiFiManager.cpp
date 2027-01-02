@@ -20,6 +20,25 @@ std::atomic<uint32_t>
         WiFiManager::INITIAL_RETRY_MS
     };
 
+    // ==================================================
+// Wi-Fi health counters
+// ==================================================
+
+std::atomic<uint32_t>
+    WiFiManager::connectionAttempts{0};
+
+std::atomic<uint32_t>
+    WiFiManager::successfulConnections{0};
+
+std::atomic<uint32_t>
+    WiFiManager::disconnections{0};
+
+std::atomic<uint32_t>
+    WiFiManager::reconnections{0};
+
+std::atomic<uint32_t>
+    WiFiManager::lastDisconnectReason{0};
+
 esp_netif_t*
     WiFiManager::stationNetif = nullptr;
 
@@ -106,7 +125,52 @@ int8_t WiFiManager::getRSSI()
 
     return apInfo.rssi;
 }
+// ==================================================
+// Wi-Fi health snapshot
+// ==================================================
 
+WiFiHealthSnapshot WiFiManager::getHealthSnapshot()
+{
+    WiFiHealthSnapshot snapshot{};
+
+    snapshot.connected = isConnected();
+
+    if (snapshot.connected)
+    {
+        snapshot.rssi = getRSSI();
+
+        snapshot.rssiValid =
+            snapshot.rssi != -127;
+    }
+
+    snapshot.connectionAttempts =
+        connectionAttempts.load();
+
+    snapshot.successfulConnections =
+        successfulConnections.load();
+
+    snapshot.disconnections =
+        disconnections.load();
+
+    snapshot.reconnections =
+        reconnections.load();
+
+    snapshot.lastDisconnectReason =
+        lastDisconnectReason.load();
+
+    // Recheck connectivity in case Wi-Fi disconnected
+    // while collecting the snapshot.
+
+    snapshot.connected = isConnected();
+
+    if (!snapshot.connected)
+    {
+        snapshot.rssi = -127;
+        snapshot.rssiValid = false;
+    }
+
+    return snapshot;
+}
 
 // ==================================================
 // Wi-Fi initialization
@@ -362,9 +426,11 @@ void WiFiManager::attemptConnection()
         return;
     }
 
-    ESP_LOGI(TAG, "Attempting Wi-Fi connection");
+    connectionAttempts.fetch_add(1);
 
-    esp_err_t result = esp_wifi_connect();
+ESP_LOGI(TAG, "Attempting Wi-Fi connection");
+
+esp_err_t result = esp_wifi_connect();
 
     if (result != ESP_OK)
     {
@@ -479,26 +545,36 @@ void WiFiManager::eventHandler(
             }
 
             case WIFI_EVENT_STA_DISCONNECTED:
-            {
-                connected.store(false);
+{
+    connected.store(false);
 
-                const auto* event =
-                    static_cast<
-                        wifi_event_sta_disconnected_t*
-                    >(eventData);
+    const auto* event =
+        static_cast<
+            wifi_event_sta_disconnected_t*
+        >(eventData);
 
-                ESP_LOGW(
-                    TAG,
-                    "Wi-Fi disconnected, reason: %u",
-                    event ?
-                        static_cast<unsigned>(event->reason)
-                        : 0U
-                );
+    // Record Wi-Fi health statistics.
 
-                scheduleReconnect();
+    disconnections.fetch_add(1);
 
-                break;
-            }
+    lastDisconnectReason.store(
+        event
+            ? static_cast<uint32_t>(event->reason)
+            : 0U
+    );
+
+    ESP_LOGW(
+        TAG,
+        "Wi-Fi disconnected, reason: %u",
+        event ?
+            static_cast<unsigned>(event->reason)
+            : 0U
+    );
+
+    scheduleReconnect();
+
+    break;
+}
 
             case WIFI_EVENT_STA_STOP:
             {
@@ -536,7 +612,21 @@ void WiFiManager::eventHandler(
                 return;
             }
 
-            connected.store(true);
+           // Detect a transition to connected.
+
+const bool wasConnected =
+    connected.exchange(true);
+
+if (!wasConnected)
+{
+    const uint32_t previousConnections =
+        successfulConnections.fetch_add(1);
+
+    if (previousConnections > 0)
+    {
+        reconnections.fetch_add(1);
+    }
+}
 
             retryDelayMs.store(
                 INITIAL_RETRY_MS
